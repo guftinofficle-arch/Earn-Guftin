@@ -30,8 +30,12 @@ create table if not exists public.submissions (
   reviewer_note text,
   reviewed_at timestamptz,
   created_at timestamptz not null default now(),
-  unique(task_id,user_id)
 );
+
+-- A member may retry a rejected task, but cannot submit duplicates while pending or after approval.
+alter table public.submissions drop constraint if exists submissions_task_id_user_id_key;
+create unique index if not exists submissions_one_active_per_task_idx
+  on public.submissions(task_id, user_id) where status in ('pending','approved');
 
 create table if not exists public.points_ledger (
   id uuid primary key default gen_random_uuid(),
