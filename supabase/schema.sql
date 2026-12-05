@@ -81,9 +81,8 @@ for each row execute procedure public.handle_new_earn_user();
 drop policy if exists "profiles read self or admin" on public.profiles;
 create policy "profiles read self or admin" on public.profiles
 for select to authenticated using (id = auth.uid() or public.is_earn_admin());
-drop policy if exists "profiles update self" on public.profiles;
-create policy "profiles update self" on public.profiles
-for update to authenticated using (id = auth.uid()) with check (id = auth.uid() and role = (select p.role from public.profiles p where p.id = auth.uid()));
+-- Profile role changes are deliberately not exposed to members.
+-- Promote the owner through the SQL Editor as documented in README.md.
 
 drop policy if exists "published tasks readable" on public.tasks;
 create policy "published tasks readable" on public.tasks
@@ -114,3 +113,54 @@ for insert to authenticated with check (public.is_earn_admin());
 
 -- Sample tasks are intentionally inserted by the app's local preview mode.
 -- To promote the owner after signup, run the UPDATE statement in README.md.
+
+
+-- Review and credit in one transaction so a failed credit cannot leave a submission half-reviewed.
+create or replace function public.review_earn_submission(
+  p_submission_id uuid,
+  p_approve boolean,
+  p_note text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_submission public.submissions%rowtype;
+  v_reward integer;
+  v_title text;
+begin
+  if not public.is_earn_admin() then
+    raise exception 'Admin access required';
+  end if;
+
+  select * into v_submission
+  from public.submissions
+  where id = p_submission_id
+  for update;
+
+  if not found or v_submission.status <> 'pending' then
+    raise exception 'Submission not found or already reviewed';
+  end if;
+
+  select reward_points, title into v_reward, v_title
+  from public.tasks where id = v_submission.task_id;
+
+  update public.submissions
+  set status = case when p_approve then 'approved' else 'rejected' end,
+      reviewer_id = auth.uid(),
+      reviewer_note = p_note,
+      reviewed_at = now()
+  where id = p_submission_id;
+
+  if p_approve then
+    insert into public.points_ledger(user_id, points, reason, submission_id)
+    values (v_submission.user_id, coalesce(v_reward, 0), 'Approved task: ' || coalesce(v_title, 'Task'), p_submission_id)
+    on conflict (submission_id) do nothing;
+  end if;
+end;
+$$;
+
+revoke all on function public.review_earn_submission(uuid, boolean, text) from public;
+grant execute on function public.review_earn_submission(uuid, boolean, text) to authenticated;
