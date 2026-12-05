@@ -3,7 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "main": "node_modules/expo/AppEntry.js",
-  "scripts": { "start": "expo start", "android": "expo run:android", "prebuild": "expo prebuild" },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "prebuild": "expo prebuild"
+  },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "@supabase/supabase-js": "^2.57.4",
@@ -13,5 +17,8 @@
     "react-native": "0.81.4",
     "react-native-url-polyfill": "^2.0.0"
   },
-  "devDependencies": { "@babel/core": "^7.25.2" }
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "babel-preset-expo": "~54.0.10"
+  }
 }
