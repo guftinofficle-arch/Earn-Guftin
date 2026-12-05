@@ -100,7 +100,11 @@ for update to authenticated using (public.is_earn_admin()) with check (public.is
 
 drop policy if exists "members create own submissions" on public.submissions;
 create policy "members create own submissions" on public.submissions
-for insert to authenticated with check (user_id = auth.uid() and status = 'pending');
+for insert to authenticated with check (
+  user_id = auth.uid()
+  and status = 'pending'
+  and exists (select 1 from public.tasks t where t.id = task_id and t.status = 'published')
+);
 drop policy if exists "members read own submissions or admin" on public.submissions;
 create policy "members read own submissions or admin" on public.submissions
 for select to authenticated using (user_id = auth.uid() or public.is_earn_admin());
