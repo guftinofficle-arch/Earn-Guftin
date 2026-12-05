@@ -1,21 +1,16 @@
-import 'react-native-url-polyfill/auto';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable,
+  Alert, KeyboardAvoidingView, Platform, Pressable,
   SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient } from '@supabase/supabase-js';
 
-const URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-const ANON = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
-const supabase = URL && ANON ? createClient(URL, ANON, {
-  auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false }
-}) : null;
-
+const API_URL = (process.env.EXPO_PUBLIC_EARN_GUFTIN_API_URL || '').trim().replace(/\/$/, '');
+const TOKEN_KEY = 'earn_guftin_access_token';
 
 export default function App() {
   const [mode, setMode] = useState('auth');
+  const [authStep, setAuthStep] = useState('credentials');
   const [user, setUser] = useState(null);
   const [role, setRole] = useState('member');
   const [screen, setScreen] = useState('Home');
@@ -25,6 +20,10 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [isSignup, setIsSignup] = useState(false);
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
@@ -36,63 +35,120 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   const points = useMemo(() => ledger.reduce((sum, item) => sum + Number(item.points || 0), 0), [ledger]);
-  useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) enterBackend(data.session.user);
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) enterBackend(session.user);
-      else if (mode === 'backend') { setUser(null); setMode('auth'); }
-    });
-    return () => listener.subscription.unsubscribe();
-  }, []);
 
-  async function enterBackend(authUser) {
-    setMode('backend');
-    setUser(authUser);
-    await hydrateBackend(authUser);
+  async function apiRequest(path, method = 'GET', body = undefined, tokenOverride = undefined) {
+    if (!API_URL) throw new Error('Production API URL is not configured in this app build.');
+    const token = tokenOverride !== undefined ? tokenOverride : await AsyncStorage.getItem(TOKEN_KEY);
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let response;
+    try {
+      response = await fetch(`${API_URL}${path}`, {
+        method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) })
+      });
+    } catch {
+      throw new Error('Could not reach Earn Guftin server. Check your internet connection or server status.');
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || data.message || `Request failed (${response.status}).`);
+    return data;
   }
 
-  async function hydrateBackend(authUser) {
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!API_URL) return;
+      const token = await AsyncStorage.getItem(TOKEN_KEY);
+      if (!token || !active) return;
+      try {
+        const profile = await apiRequest('/api/earn-guftin/me', 'GET', undefined, token);
+        if (!active) return;
+        setUser(profile); setRole(profile.role || 'member'); setMode('backend');
+        await hydrateBackend(token);
+      } catch {
+        await AsyncStorage.removeItem(TOKEN_KEY);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  async function hydrateBackend(tokenOverride = undefined) {
     const [profile, taskRows, subRows, pointRows] = await Promise.all([
-      supabase.from('profiles').select('role, display_name').eq('id', authUser.id).maybeSingle(),
-      supabase.from('tasks').select('*').order('created_at', { ascending: false }),
-      supabase.from('submissions').select('id, task_id, status, proof_text, created_at, tasks(title)').eq('user_id', authUser.id).order('created_at', { ascending: false }),
-      supabase.from('points_ledger').select('points, reason, created_at').eq('user_id', authUser.id).order('created_at', { ascending: false })
+      apiRequest('/api/earn-guftin/me', 'GET', undefined, tokenOverride),
+      apiRequest('/api/earn-guftin/tasks', 'GET', undefined, tokenOverride),
+      apiRequest('/api/earn-guftin/submissions', 'GET', undefined, tokenOverride),
+      apiRequest('/api/earn-guftin/wallet', 'GET', undefined, tokenOverride)
     ]);
-    if (profile.error) throw profile.error;
-    if (taskRows.error) throw taskRows.error;
-    if (subRows.error) throw subRows.error;
-    if (pointRows.error) throw pointRows.error;
-    if (profile.data?.role) setRole(profile.data.role);
-    if (taskRows.data) setTasks(taskRows.data);
-    if (subRows.data) setSubmissions(subRows.data);
-    if (pointRows.data) setLedger(pointRows.data);
+    setUser(profile); setRole(profile.role || 'member');
+    setTasks(taskRows || []); setSubmissions(subRows || []); setLedger(pointRows || []);
   }
 
   async function authenticate() {
-    if (!authEmail.trim() || authPassword.length < 8) {
-      Alert.alert('Check your details', 'Enter an email and a password with at least 8 characters.');
-      return;
-    }
-    if (!supabase) {
-      Alert.alert('Service setup in progress', 'Real account creation is temporarily unavailable until the dedicated Earn Guftin backend is connected. No demo account or sample tasks are provided.');
-      return;
-    }
+    const email = authEmail.trim().toLowerCase();
+    if (!API_URL) return Alert.alert('Server setup required', 'The Earn Guftin API address has not been configured in this app build yet.');
+    if (!email || authPassword.length < 8) return Alert.alert('Check your details', 'Enter an email and a password with at least 8 characters.');
+    if (isSignup && displayName.trim().length < 2) return Alert.alert('Add your name', 'Please enter a display name with at least 2 characters.');
     setBusy(true);
     try {
-      const result = isSignup
-        ? await supabase.auth.signUp({ email: authEmail.trim(), password: authPassword })
-        : await supabase.auth.signInWithPassword({ email: authEmail.trim(), password: authPassword });
-      if (result.error) throw result.error;
-      if (isSignup && !result.data.session) Alert.alert('Check your email', 'Confirm your email address, then sign in.');
-      else if (result.data.user) await enterBackend(result.data.user);
+      if (isSignup) {
+        await apiRequest('/api/earn-guftin/auth/register', 'POST', { email, password: authPassword, display_name: displayName.trim() }, null);
+        setAuthStep('verify');
+        Alert.alert('Check your email', 'A six-digit verification code has been sent. It expires in 10 minutes.');
+      } else {
+        const result = await apiRequest('/api/earn-guftin/auth/login', 'POST', { email, password: authPassword }, null);
+        await AsyncStorage.setItem(TOKEN_KEY, result.access_token);
+        setMode('backend'); setAuthStep('credentials');
+        await hydrateBackend(result.access_token);
+      }
     } catch (e) { Alert.alert('Account error', e.message || 'Please try again.'); }
     finally { setBusy(false); }
   }
 
-  async function saveLocal(key, value) { await AsyncStorage.setItem(key, JSON.stringify(value)); }
+  async function verifyAccount() {
+    if (!/^\d{6}$/.test(verificationCode)) return Alert.alert('Enter code', 'Enter the six-digit code sent to your email.');
+    setBusy(true);
+    try {
+      const result = await apiRequest('/api/earn-guftin/auth/verify', 'POST', { email: authEmail.trim().toLowerCase(), code: verificationCode }, null);
+      await AsyncStorage.setItem(TOKEN_KEY, result.access_token);
+      setMode('backend'); setAuthStep('credentials'); setVerificationCode('');
+      await hydrateBackend(result.access_token);
+      Alert.alert(result.user.role === 'admin' ? 'Owner access activated' : 'Email verified', result.user.role === 'admin' ? 'Your official email is verified. Owner/Admin tools are now unlocked.' : 'Your account is ready.');
+    } catch (e) { Alert.alert('Verification failed', e.message || 'Check the code and try again.'); }
+    finally { setBusy(false); }
+  }
+
+  async function resendCode() {
+    setBusy(true);
+    try {
+      await apiRequest('/api/earn-guftin/auth/resend-code', 'POST', { email: authEmail.trim().toLowerCase() }, null);
+      Alert.alert('Code requested', 'If your account is awaiting verification, a new code will be sent.');
+    } catch (e) { Alert.alert('Could not send code', e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function requestPasswordReset() {
+    const email = authEmail.trim().toLowerCase();
+    if (!email) return Alert.alert('Enter your email', 'Enter your account email first.');
+    setBusy(true);
+    try {
+      await apiRequest('/api/earn-guftin/auth/forgot-password', 'POST', { email }, null);
+      setAuthStep('reset');
+      Alert.alert('Check your email', 'If the account exists, a six-digit password reset code will arrive.');
+    } catch (e) { Alert.alert('Reset request failed', e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function resetPassword() {
+    if (!/^\d{6}$/.test(resetCode) || newPassword.length < 8) return Alert.alert('Check details', 'Enter the six-digit code and a new password of at least 8 characters.');
+    setBusy(true);
+    try {
+      await apiRequest('/api/earn-guftin/auth/reset-password', 'POST', { email: authEmail.trim().toLowerCase(), code: resetCode, new_password: newPassword }, null);
+      setAuthStep('credentials'); setIsSignup(false); setAuthPassword(''); setResetCode(''); setNewPassword('');
+      Alert.alert('Password updated', 'You can now sign in with your new password.');
+    } catch (e) { Alert.alert('Could not reset password', e.message); }
+    finally { setBusy(false); }
+  }
+
 
   function openCreateTask() {
     setEditingTaskId(null);
@@ -131,12 +187,9 @@ export default function App() {
         title: taskTitle.trim(), description: taskDescription.trim(), category: taskCategory.trim() || 'General',
         reward_points: reward, estimated_minutes: 30, status: taskStatus
       };
-      const result = editingTaskId
-        ? await supabase.from('tasks').update(payload).eq('id', editingTaskId).select('id').maybeSingle()
-        : await supabase.from('tasks').insert({ ...payload, created_by: user.id }).select('id').single();
-      if (result.error) throw result.error;
-      if (!result.data) throw new Error('No task was changed. Confirm the owner/admin account is active.');
-      await hydrateBackend(user);
+      if (editingTaskId) await apiRequest(`/api/earn-guftin/tasks/${editingTaskId}`, 'PATCH', payload);
+      else await apiRequest('/api/earn-guftin/tasks', 'POST', payload);
+      await hydrateBackend();
       const wasEditing = Boolean(editingTaskId);
       setTaskTitle(''); setTaskDescription(''); setTaskPoints('100');
       setEditingTaskId(null); setTaskStatus('published');
@@ -151,9 +204,8 @@ export default function App() {
     if (proof.trim().length < 12) return Alert.alert('Add your work', 'Please add at least a short description or a link to your completed work.');
     setBusy(true);
     try {
-      const { error } = await supabase.from('submissions').insert({ task_id: selected.id, user_id: user.id, proof_text: proof.trim() });
-      if (error) throw error;
-      await hydrateBackend(user);
+      await apiRequest(`/api/earn-guftin/tasks/${selected.id}/submissions`, 'POST', { proof_text: proof.trim() });
+      await hydrateBackend();
       setProof(''); setSelected(null); setScreen('My Work');
       Alert.alert('Submitted for review', 'Your work is marked as pending. Points are not added until a reviewer approves it.');
     } catch (e) { Alert.alert('Submission failed', e.message || 'Please try again.'); }
@@ -162,22 +214,22 @@ export default function App() {
 
   async function reviewSubmission(item, approve) {
     try {
-      const { error } = await supabase.rpc('review_earn_submission', { p_submission_id: item.id, p_approve: approve, p_note: null });
-      if (error) throw error;
-      await hydrateBackend(user);
+      await apiRequest(`/api/earn-guftin/admin/submissions/${item.id}/review`, 'POST', { approve, reviewer_note: null });
+      await hydrateBackend();
       Alert.alert('Review saved', approve ? 'Approved. Points have been added in this mode.' : 'Submission rejected with no points credited.');
     } catch (e) { Alert.alert('Review failed', e.message || 'Please try again.'); }
   }
 
   async function loadReviewQueue() {
-    const { data, error } = await supabase.from('submissions').select('id, task_id, user_id, status, proof_text, created_at, tasks(title)').eq('status', 'pending').order('created_at', { ascending: true });
-    if (error) return Alert.alert('Could not load queue', error.message);
-    setSubmissions(data || []); setScreen('Review');
+    try {
+      const data = await apiRequest('/api/earn-guftin/admin/submissions');
+      setSubmissions(data || []); setScreen('Review');
+    } catch (e) { Alert.alert('Could not load queue', e.message); }
   }
 
   async function signOut() {
-    if (supabase) await supabase.auth.signOut();
-    setMode('auth'); setUser(null); setRole('member'); setScreen('Home');
+    await AsyncStorage.removeItem(TOKEN_KEY);
+    setMode('auth'); setAuthStep('credentials'); setUser(null); setRole('member'); setScreen('Home'); setTasks([]); setSubmissions([]); setLedger([]);
   }
 
   const pendingCount = submissions.filter(s => s.status === 'pending').length;
@@ -194,17 +246,33 @@ export default function App() {
         <View style={styles.heroOrb} />
       </View>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.authCard}>
-        <Text style={styles.h2}>{isSignup ? 'Create your account' : 'Welcome back'}</Text>
-        <Text style={styles.muted}>Build skills, complete tasks and track reviewed points.</Text>
-        <TextInput style={styles.input} placeholder="Email address" placeholderTextColor={C.muted} autoCapitalize="none" keyboardType="email-address" value={authEmail} onChangeText={setAuthEmail} />
-        <TextInput style={styles.input} placeholder="Password (8+ characters)" placeholderTextColor={C.muted} secureTextEntry value={authPassword} onChangeText={setAuthPassword} />
-        <PrimaryButton title={busy ? 'Please wait…' : isSignup ? 'Create account' : 'Sign in'} onPress={authenticate} disabled={busy} />
-        <Pressable onPress={() => setIsSignup(!isSignup)} style={styles.linkButton}><Text style={styles.linkText}>{isSignup ? 'Already have an account? Sign in' : 'New here? Create an account'}</Text></Pressable>
-        {!supabase && <View style={styles.setupNotice}>
-          <Text style={styles.setupTitle}>Secure backend setup required</Text>
-          <Text style={styles.setupCopy}>Earn Guftin is being prepared for real accounts. Signup and sign-in will activate after its dedicated database is connected. Demo mode and sample tasks are disabled.</Text>
+        <Text style={styles.h2}>{authStep === 'verify' ? 'Verify your email' : authStep === 'reset' ? 'Reset your password' : isSignup ? 'Create your account' : 'Welcome back'}</Text>
+        <Text style={styles.muted}>Email verification and secure server-side task reviews.</Text>
+        <TextInput style={styles.input} placeholder="Email address" placeholderTextColor={C.muted} autoCapitalize="none" keyboardType="email-address" value={authEmail} onChangeText={setAuthEmail} editable={authStep !== 'verify'} />
+        {authStep === 'credentials' && <>
+          {isSignup && <TextInput style={styles.input} placeholder="Your display name" placeholderTextColor={C.muted} value={displayName} onChangeText={setDisplayName} />}
+          <TextInput style={styles.input} placeholder="Password (8+ characters)" placeholderTextColor={C.muted} secureTextEntry value={authPassword} onChangeText={setAuthPassword} />
+          <PrimaryButton title={busy ? 'Please wait…' : isSignup ? 'Create account' : 'Sign in'} onPress={authenticate} disabled={busy} />
+          {!isSignup && <Pressable onPress={requestPasswordReset} style={styles.linkButton}><Text style={styles.linkText}>Forgot password?</Text></Pressable>}
+          <Pressable onPress={() => setIsSignup(!isSignup)} style={styles.linkButton}><Text style={styles.linkText}>{isSignup ? 'Already have an account? Sign in' : 'New here? Create an account'}</Text></Pressable>
+        </>}
+        {authStep === 'verify' && <>
+          <TextInput style={styles.input} placeholder="6-digit email code" placeholderTextColor={C.muted} keyboardType="number-pad" maxLength={6} value={verificationCode} onChangeText={setVerificationCode} />
+          <PrimaryButton title={busy ? 'Verifying…' : 'Verify email'} onPress={verifyAccount} disabled={busy} />
+          <Pressable onPress={resendCode} style={styles.linkButton}><Text style={styles.linkText}>Resend verification code</Text></Pressable>
+          <Pressable onPress={() => setAuthStep('credentials')} style={styles.linkButton}><Text style={styles.linkText}>Back</Text></Pressable>
+        </>}
+        {authStep === 'reset' && <>
+          <TextInput style={styles.input} placeholder="6-digit reset code" placeholderTextColor={C.muted} keyboardType="number-pad" maxLength={6} value={resetCode} onChangeText={setResetCode} />
+          <TextInput style={styles.input} placeholder="New password (8+ characters)" placeholderTextColor={C.muted} secureTextEntry value={newPassword} onChangeText={setNewPassword} />
+          <PrimaryButton title={busy ? 'Updating…' : 'Update password'} onPress={resetPassword} disabled={busy} />
+          <Pressable onPress={() => setAuthStep('credentials')} style={styles.linkButton}><Text style={styles.linkText}>Back to sign in</Text></Pressable>
+        </>}
+        {!API_URL && <View style={styles.setupNotice}>
+          <Text style={styles.setupTitle}>Server address required</Text>
+          <Text style={styles.setupCopy}>This app build needs EXPO_PUBLIC_EARN_GUFTIN_API_URL from the deployed Karaboz Earn Guftin API. No demo accounts or sample tasks are included.</Text>
         </View>}
-        <Text style={styles.tinyCenter}>{supabase ? 'Secure account service connected' : 'Production account service is not configured yet'}</Text>
+        <Text style={styles.tinyCenter}>{API_URL ? 'Secure Earn Guftin service' : 'Production API address is not configured'}</Text>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -284,7 +352,7 @@ export default function App() {
         </>}
         {screen === 'My Work' && <>
           <Section title="My submissions" subtitle="Track every task you have submitted." />
-          {submissions.filter(s => s.user_id === user?.id).map(s => <View key={s.id} style={styles.workCard}><Text style={styles.workTitle}>{s.task_title || s.tasks?.title || 'Task submission'}</Text><Text style={styles.mutedSmall}>{new Date(s.created_at).toLocaleDateString()}</Text><StatusPill status={s.status} /><Text style={styles.proofPreview} numberOfLines={3}>{s.proof_text}</Text></View>)}
+          {submissions.map(s => <View key={s.id} style={styles.workCard}><Text style={styles.workTitle}>{s.task_title || s.tasks?.title || 'Task submission'}</Text><Text style={styles.mutedSmall}>{new Date(s.created_at).toLocaleDateString()}</Text><StatusPill status={s.status} /><Text style={styles.proofPreview} numberOfLines={3}>{s.proof_text}</Text></View>)}
           {submissions.length === 0 && <Empty title="Nothing submitted yet" text="Your submitted work and review updates will appear here." />}
         </>}
         {screen === 'Review' && <>
@@ -299,7 +367,7 @@ export default function App() {
           {ledger.length === 0 && <Empty title="Your progress starts here" text="Approved task points will show up in this history." />}
         </>}
         {screen === 'Profile' && <>
-          <View style={styles.profileCard}><View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{(user?.email || 'G').slice(0,1).toUpperCase()}</Text></View><Text style={styles.profileName}>{user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Preview member'}</Text><Text style={styles.muted}>{user?.email}</Text><Text style={styles.roleChip}>{role === 'admin' ? 'ADMIN' : 'MEMBER'}</Text></View>
+          <View style={styles.profileCard}><View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{(user?.email || 'G').slice(0,1).toUpperCase()}</Text></View><Text style={styles.profileName}>{user?.display_name || user?.email?.split('@')[0] || 'Member'}</Text><Text style={styles.muted}>{user?.email}</Text><Text style={styles.roleChip}>{role === 'admin' ? 'ADMIN' : 'MEMBER'}</Text></View>
           <View style={styles.menuCard}><MenuRow label="My submissions" onPress={() => setScreen('My Work')} /><MenuRow label="Points history" onPress={() => setScreen('Wallet')} />{role === 'admin' && <><MenuRow label="Create a task" onPress={openCreateTask} /><MenuRow label="Manage tasks and points" onPress={() => setScreen('Manage tasks')} /><MenuRow label="Review submissions" onPress={loadReviewQueue} /></>}<MenuRow label="Sign out" danger onPress={signOut} /></View>
           <Text style={styles.tinyCenter}>Earn Guftin · Production build 1.1</Text>
         </>}
