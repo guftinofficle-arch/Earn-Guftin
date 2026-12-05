@@ -1,0 +1,116 @@
+-- Earn Guftin database. Run in a NEW Supabase project.
+create extension if not exists pgcrypto;
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  display_name text,
+  role text not null default 'member' check (role in ('member','admin')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(title) between 4 and 100),
+  description text not null check (char_length(description) between 12 and 4000),
+  category text not null default 'General',
+  reward_points integer not null default 100 check (reward_points between 1 and 10000),
+  estimated_minutes integer not null default 30 check (estimated_minutes between 1 and 600),
+  status text not null default 'draft' check (status in ('draft','published','paused','closed')),
+  created_by uuid not null references public.profiles(id),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.submissions (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  proof_text text not null check (char_length(proof_text) between 12 and 5000),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  reviewer_id uuid references public.profiles(id),
+  reviewer_note text,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique(task_id,user_id)
+);
+
+create table if not exists public.points_ledger (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  points integer not null check (points > 0 and points <= 10000),
+  reason text not null,
+  submission_id uuid unique references public.submissions(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists tasks_status_created_idx on public.tasks(status, created_at desc);
+create index if not exists tasks_created_by_idx on public.tasks(created_by);
+create index if not exists submissions_user_created_idx on public.submissions(user_id, created_at desc);
+create index if not exists submissions_status_created_idx on public.submissions(status, created_at);
+create index if not exists submissions_task_idx on public.submissions(task_id);
+create index if not exists points_ledger_user_created_idx on public.points_ledger(user_id, created_at desc);
+
+alter table public.profiles enable row level security;
+alter table public.tasks enable row level security;
+alter table public.submissions enable row level security;
+alter table public.points_ledger enable row level security;
+
+create or replace function public.is_earn_admin()
+returns boolean language sql stable security definer
+set search_path = public
+as $$
+  select exists(select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+
+create or replace function public.handle_new_earn_user()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles(id, display_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email,'@',1)))
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_earn_auth_user_created on auth.users;
+create trigger on_earn_auth_user_created
+after insert on auth.users
+for each row execute procedure public.handle_new_earn_user();
+
+drop policy if exists "profiles read self or admin" on public.profiles;
+create policy "profiles read self or admin" on public.profiles
+for select to authenticated using (id = auth.uid() or public.is_earn_admin());
+drop policy if exists "profiles update self" on public.profiles;
+create policy "profiles update self" on public.profiles
+for update to authenticated using (id = auth.uid()) with check (id = auth.uid() and role = (select p.role from public.profiles p where p.id = auth.uid()));
+
+drop policy if exists "published tasks readable" on public.tasks;
+create policy "published tasks readable" on public.tasks
+for select to authenticated using (status = 'published' or public.is_earn_admin());
+drop policy if exists "admins create tasks" on public.tasks;
+create policy "admins create tasks" on public.tasks
+for insert to authenticated with check (public.is_earn_admin() and created_by = auth.uid());
+drop policy if exists "admins update tasks" on public.tasks;
+create policy "admins update tasks" on public.tasks
+for update to authenticated using (public.is_earn_admin()) with check (public.is_earn_admin());
+
+drop policy if exists "members create own submissions" on public.submissions;
+create policy "members create own submissions" on public.submissions
+for insert to authenticated with check (user_id = auth.uid() and status = 'pending');
+drop policy if exists "members read own submissions or admin" on public.submissions;
+create policy "members read own submissions or admin" on public.submissions
+for select to authenticated using (user_id = auth.uid() or public.is_earn_admin());
+drop policy if exists "admins review submissions" on public.submissions;
+create policy "admins review submissions" on public.submissions
+for update to authenticated using (public.is_earn_admin()) with check (public.is_earn_admin() and reviewer_id = auth.uid());
+
+drop policy if exists "members read own points or admin" on public.points_ledger;
+create policy "members read own points or admin" on public.points_ledger
+for select to authenticated using (user_id = auth.uid() or public.is_earn_admin());
+drop policy if exists "admins credit points" on public.points_ledger;
+create policy "admins credit points" on public.points_ledger
+for insert to authenticated with check (public.is_earn_admin());
+
+-- Sample tasks are intentionally inserted by the app's local preview mode.
+-- To promote the owner after signup, run the UPDATE statement in README.md.
