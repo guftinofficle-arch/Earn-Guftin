@@ -1,43 +1,49 @@
 # Earn Guftin
 
-A modern Android-first task and skill-challenge app. The app is wired for the real Karaboz Earn Guftin API; live accounts activate only after the API, PostgreSQL and SMTP deployment is configured. No sample tasks or preview accounts are included. Points are not cash and no cash-payout service is enabled.
+Premium Android-first task and skill-work app. The mobile app uses the isolated Earn Guftin API module in the Karaboz-FTP repository. It contains no sample tasks, preview accounts, local demo wallet, or Supabase connection.
 
-## Current implementation
-- Expo / React Native Android app
-- Email + password authentication with six-digit verification through the Karaboz API
-- Production-only authentication; preview accounts and local demo task data are disabled
-- Task feed, task creation for admins, submission flow, profile and points summary
-- Dedicated PostgreSQL tables and server-side role checks
-- GitHub Actions Android APK build
+## Current app features
 
-## Run / build
-This project is designed for cloud builds; a laptop is not required.
-1. Open the repository's **Actions** tab.
-2. Select **Android APK** and choose **Run workflow** (or push a commit to `main`).
-3. Download the APK from the completed workflow's Artifacts section.
+- Email + password account creation and login
+- Six-digit email verification and password reset
+- Owner/Admin access only after the official email completes verification
+- Live task feed from the server
+- Owner task creation, editing, publishing, pausing and closing
+- Owner-defined reward points (1–10,000 per task)
+- Member work submissions and status history
+- Admin review queue; points are credited only after approval
+- Points ledger and profile
+- Android release APK through GitHub Actions
 
-## Connect the backend
-Create a new Supabase project for Earn Guftin. In Supabase SQL Editor, run `supabase/schema.sql`.
+## Owner account
 
-Add these GitHub repository Actions secrets if you want real multi-device accounts and shared data:
-- `EXPO_PUBLIC_SUPABASE_URL`
-- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+The designated owner email is `earnguftinofficial@gmail.com`. Register with that address, receive the six-digit verification email, and verify it. The server then grants the Admin role. Do not manually edit the role in the mobile app; authorization is enforced by the backend.
 
-The publishable/anon key is intended for client use; never add a Supabase service-role key to the Android app or GitHub build variables. The Android build must receive both required values as GitHub Actions secrets, or the app will deliberately keep real sign-up/sign-in disabled.
+## Production deployment prerequisites
 
-The verified owner email `earnguftinofficial@gmail.com` is automatically assigned the `admin` role by the database. The account must complete Supabase email verification first. The schema promotes that account at signup verification time, and also handles the case where the verified account already exists when the schema is installed.
+The Android app is wired to the Karaboz API, but it is not live until the backend is deployed and configured.
 
-The owner workspace can create tasks, edit task details, set each task's reward points (1–10,000), and publish, pause, or close tasks. Only the owner/admin can change task records or review submissions. Regular members cannot change their own role.
+1. Deploy the isolated API and its dedicated PostgreSQL database from the `render.yaml` Blueprint in Karaboz-FTP.
+2. Connect the private Karaboz-FTP repository to Render's GitHub integration so Render can read the Blueprint.
+3. Review the service/database plan and price before approving the first sync.
+4. Add SMTP host, username, password and sender address in Render's protected Environment settings. These values are required for six-digit signup verification and password resets. Never commit SMTP credentials.
+5. After deployment, confirm `https://YOUR-SERVICE-URL/api/earn-guftin/health` returns healthy.
+6. Add the following GitHub Actions secret in this repository:
+   - `EXPO_PUBLIC_EARN_GUFTIN_API_URL` — the deployed HTTPS service base URL, without a trailing slash.
+7. Run the **Android APK** workflow and download its artifact after the build succeeds.
 
-## Trust rules
-- Points are internal progress credits only; they are not cash and cannot be withdrawn.
-- No upfront fees, paid unlocks, or guaranteed income claims.
-- The owner must publish real tasks; the app does not seed or invent tasks.
-- Reviewers must approve work before points are credited.
-- Never request passwords, OTPs, identity documents, or sensitive personal information as task proof.
-- Add third-party offer providers only after written approval and a compliant integration.
+The APK workflow intentionally stops if the production API URL secret is missing. It must not generate a misleading build that cannot create real accounts.
+
+## Rewards and safety
+
+- Points are internal app rewards, not cash, and cannot currently be withdrawn or exchanged for money.
+- No earning amount or income is guaranteed.
+- The owner must create and publish legitimate tasks; no fake/demo tasks are seeded.
+- Never ask members for passwords, OTPs, identity documents, financial credentials or private account information as task proof.
+- Do not add third-party offer/CPA tasks until written provider approval, legal review and age-appropriate compliance are in place.
 
 ## App identity
+
 - Name: Earn Guftin
 - Android application ID: `com.guftin.earnguftin`
-- Theme: deep forest green, mint, warm gold, soft neutral surfaces
+- Visual theme: forest green, mint, warm gold and neutral surfaces
