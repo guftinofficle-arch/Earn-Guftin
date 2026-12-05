@@ -2,14 +2,16 @@
   "expo": {
     "name": "Earn Guftin",
     "slug": "earn-guftin",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "android": {
       "package": "com.guftin.earnguftin",
-      "versionCode": 1,
-      "adaptiveIcon": { "backgroundColor": "#0B3B2E" }
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "backgroundColor": "#0B3B2E"
+      }
     }
   }
 }

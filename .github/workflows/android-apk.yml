@@ -21,6 +21,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Validate production backend configuration
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          test -n "$EXPO_PUBLIC_SUPABASE_URL" || (echo "::error::Missing GitHub Actions secret EXPO_PUBLIC_SUPABASE_URL" && exit 1)
+          test -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" || (echo "::error::Missing GitHub Actions secret EXPO_PUBLIC_SUPABASE_ANON_KEY" && exit 1)
       - name: Install dependencies
         run: npm install
       - name: Generate Android project
@@ -31,6 +38,9 @@ jobs:
       - name: Build release APK
         working-directory: android
         run: ./gradlew assembleRelease
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
