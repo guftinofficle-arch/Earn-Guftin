@@ -99,7 +99,7 @@ for each row execute procedure public.handle_new_earn_user();
 create or replace function public.promote_verified_earn_owner()
 returns trigger language plpgsql security definer
 set search_path = public
-as $
+as $owner$
 begin
   if lower(coalesce(new.email, '')) = 'earnguftinofficial@gmail.com'
      and new.email_confirmed_at is not null then
@@ -107,7 +107,7 @@ begin
   end if;
   return new;
 end;
-$;
+$owner$;
 
 drop trigger if exists on_earn_owner_email_verified on auth.users;
 create trigger on_earn_owner_email_verified
@@ -159,7 +159,7 @@ where u.id = p.id
   and lower(coalesce(u.email, '')) = 'earnguftinofficial@gmail.com'
   and u.email_confirmed_at is not null;
 
--- Sample tasks are intentionally inserted by the app's local preview mode.
+-- No sample or demo tasks are inserted. The owner must publish real tasks.
 
 
 -- Review and credit in one transaction so a failed credit cannot leave a submission half-reviewed.
