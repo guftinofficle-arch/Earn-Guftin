@@ -64,8 +64,8 @@ export default function App() {
       try {
         const profile = await apiRequest('/api/earn-guftin/me', 'GET', undefined, token);
         if (!active) return;
-        setUser(profile); setRole(profile.role || 'member'); setMode('backend');
         await hydrateBackend(token);
+        setMode('backend');
       } catch {
         await AsyncStorage.removeItem(TOKEN_KEY);
       }
@@ -82,6 +82,10 @@ export default function App() {
     ]);
     setUser(profile); setRole(profile.role || 'member');
     setTasks(taskRows || []); setSubmissions(subRows || []); setLedger(pointRows || []);
+    if (profile.role === 'admin') {
+      const queue = await apiRequest('/api/earn-guftin/admin/submissions', 'GET', undefined, tokenOverride);
+      setReviewQueue(queue || []);
+    } else setReviewQueue([]);
   }
 
   async function authenticate() {
@@ -98,8 +102,8 @@ export default function App() {
       } else {
         const result = await apiRequest('/api/earn-guftin/auth/login', 'POST', { email, password: authPassword }, null);
         await AsyncStorage.setItem(TOKEN_KEY, result.access_token);
-        setMode('backend'); setAuthStep('credentials');
         await hydrateBackend(result.access_token);
+        setMode('backend'); setAuthStep('credentials');
       }
     } catch (e) { Alert.alert('Account error', e.message || 'Please try again.'); }
     finally { setBusy(false); }
@@ -111,8 +115,8 @@ export default function App() {
     try {
       const result = await apiRequest('/api/earn-guftin/auth/verify', 'POST', { email: authEmail.trim().toLowerCase(), code: verificationCode }, null);
       await AsyncStorage.setItem(TOKEN_KEY, result.access_token);
-      setMode('backend'); setAuthStep('credentials'); setVerificationCode('');
       await hydrateBackend(result.access_token);
+      setMode('backend'); setAuthStep('credentials'); setVerificationCode('');
       Alert.alert(result.user.role === 'admin' ? 'Owner access activated' : 'Email verified', result.user.role === 'admin' ? 'Your official email is verified. Owner/Admin tools are now unlocked.' : 'Your account is ready.');
     } catch (e) { Alert.alert('Verification failed', e.message || 'Check the code and try again.'); }
     finally { setBusy(false); }
