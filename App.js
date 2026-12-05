@@ -16,6 +16,7 @@ export default function App() {
   const [screen, setScreen] = useState('Home');
   const [tasks, setTasks] = useState([]);
   const [submissions, setSubmissions] = useState([]);
+  const [reviewQueue, setReviewQueue] = useState([]);
   const [ledger, setLedger] = useState([]);
   const [selected, setSelected] = useState(null);
   const [authEmail, setAuthEmail] = useState('');
@@ -216,14 +217,16 @@ export default function App() {
     try {
       await apiRequest(`/api/earn-guftin/admin/submissions/${item.id}/review`, 'POST', { approve, reviewer_note: null });
       await hydrateBackend();
-      Alert.alert('Review saved', approve ? 'Approved. Points have been added in this mode.' : 'Submission rejected with no points credited.');
+      const queue = await apiRequest('/api/earn-guftin/admin/submissions');
+      setReviewQueue(queue || []);
+      Alert.alert('Review saved', approve ? 'Approved. Points have been added to the member ledger.' : 'Submission rejected with no points credited.');
     } catch (e) { Alert.alert('Review failed', e.message || 'Please try again.'); }
   }
 
   async function loadReviewQueue() {
     try {
       const data = await apiRequest('/api/earn-guftin/admin/submissions');
-      setSubmissions(data || []); setScreen('Review');
+      setReviewQueue(data || []); setScreen('Review');
     } catch (e) { Alert.alert('Could not load queue', e.message); }
   }
 
@@ -232,7 +235,7 @@ export default function App() {
     setMode('auth'); setAuthStep('credentials'); setUser(null); setRole('member'); setScreen('Home'); setTasks([]); setSubmissions([]); setLedger([]);
   }
 
-  const pendingCount = submissions.filter(s => s.status === 'pending').length;
+  const pendingCount = reviewQueue.filter(s => s.status === 'pending').length;
   const titleFor = screen === 'Home' ? 'Good work starts here' : screen;
   const tabItems = ['Home', 'Tasks', 'My Work', 'Wallet', 'Profile'];
 
@@ -357,8 +360,8 @@ export default function App() {
         </>}
         {screen === 'Review' && <>
           <Section title="Review queue" subtitle="Check work fairly before approving points." />
-          {submissions.filter(s => s.status === 'pending').map(s => <View key={s.id} style={styles.workCard}><Text style={styles.workTitle}>{s.tasks?.title || s.task_title || 'Task submission'}</Text><Text style={styles.proofPreview}>{s.proof_text}</Text><View style={styles.reviewActions}><SecondaryButton title="Reject" onPress={() => reviewSubmission(s,false)} /><PrimaryButton title="Approve" onPress={() => reviewSubmission(s,true)} /></View></View>)}
-          {submissions.filter(s => s.status === 'pending').length === 0 && <Empty title="All caught up" text="There are no submissions waiting for review." />}
+          {reviewQueue.filter(s => s.status === 'pending').map(s => <View key={s.id} style={styles.workCard}><Text style={styles.workTitle}>{s.tasks?.title || s.task_title || 'Task submission'}</Text><Text style={styles.proofPreview}>{s.proof_text}</Text><View style={styles.reviewActions}><SecondaryButton title="Reject" onPress={() => reviewSubmission(s,false)} /><PrimaryButton title="Approve" onPress={() => reviewSubmission(s,true)} /></View></View>)}
+          {reviewQueue.filter(s => s.status === 'pending').length === 0 && <Empty title="All caught up" text="There are no submissions waiting for review." />}
         </>}
         {screen === 'Wallet' && <>
           <View style={styles.walletCard}><Text style={styles.walletLabel}>TOTAL REVIEWED POINTS</Text><Text style={styles.walletPoints}>{points.toLocaleString()}</Text><Text style={styles.walletFoot}>Internal progress points only. No cash withdrawal service is enabled.</Text></View>
