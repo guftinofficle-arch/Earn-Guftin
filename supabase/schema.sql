@@ -29,7 +29,7 @@ create table if not exists public.submissions (
   reviewer_id uuid references public.profiles(id),
   reviewer_note text,
   reviewed_at timestamptz,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
 );
 
 -- A member may retry a rejected task, but cannot submit duplicates while pending or after approval.
@@ -70,9 +70,23 @@ returns trigger language plpgsql security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles(id, display_name)
-  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email,'@',1)))
-  on conflict (id) do nothing;
+  insert into public.profiles(id, display_name, role)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email,'@',1)),
+    case
+      when lower(coalesce(new.email, '')) = 'earnguftinofficial@gmail.com'
+       and new.email_confirmed_at is not null then 'admin'
+      else 'member'
+    end
+  )
+  on conflict (id) do update
+    set role = case
+      when lower(coalesce(new.email, '')) = 'earnguftinofficial@gmail.com'
+       and new.email_confirmed_at is not null then 'admin'
+      else public.profiles.role
+    end,
+    display_name = coalesce(public.profiles.display_name, excluded.display_name);
   return new;
 end;
 $$;
@@ -81,6 +95,24 @@ drop trigger if exists on_earn_auth_user_created on auth.users;
 create trigger on_earn_auth_user_created
 after insert on auth.users
 for each row execute procedure public.handle_new_earn_user();
+
+create or replace function public.promote_verified_earn_owner()
+returns trigger language plpgsql security definer
+set search_path = public
+as $
+begin
+  if lower(coalesce(new.email, '')) = 'earnguftinofficial@gmail.com'
+     and new.email_confirmed_at is not null then
+    update public.profiles set role = 'admin' where id = new.id;
+  end if;
+  return new;
+end;
+$;
+
+drop trigger if exists on_earn_owner_email_verified on auth.users;
+create trigger on_earn_owner_email_verified
+after update of email_confirmed_at on auth.users
+for each row execute procedure public.promote_verified_earn_owner();
 
 drop policy if exists "profiles read self or admin" on public.profiles;
 create policy "profiles read self or admin" on public.profiles
@@ -119,8 +151,15 @@ drop policy if exists "admins credit points" on public.points_ledger;
 create policy "admins credit points" on public.points_ledger
 for insert to authenticated with check (public.is_earn_admin());
 
+-- Promote the verified owner account if it already exists when this schema is installed.
+update public.profiles p
+set role = 'admin'
+from auth.users u
+where u.id = p.id
+  and lower(coalesce(u.email, '')) = 'earnguftinofficial@gmail.com'
+  and u.email_confirmed_at is not null;
+
 -- Sample tasks are intentionally inserted by the app's local preview mode.
--- To promote the owner after signup, run the UPDATE statement in README.md.
 
 
 -- Review and credit in one transaction so a failed credit cannot leave a submission half-reviewed.

@@ -25,13 +25,9 @@ Add these GitHub repository Actions secrets if you want real multi-device accoun
 
 The anon key is intended for client use; never add a Supabase service-role key to the Android app or GitHub build variables.
 
-To make the owner account an admin, first sign up in the app, then run this in the Supabase SQL Editor, replacing the email:
-```sql
-update public.profiles
-set role = 'admin'
-where id = (select id from auth.users where email = 'YOUR_EMAIL');
-```
-Only an admin can publish tasks and review submissions. Never let users set their own role.
+The verified owner email `earnguftinofficial@gmail.com` is automatically assigned the `admin` role by the database. The account must complete Supabase email verification first. The schema promotes that account at signup verification time, and also handles the case where the verified account already exists when the schema is installed.
+
+The owner workspace can create tasks, edit task details, set each task's reward points (1–10,000), and publish, pause, or close tasks. Only the owner/admin can change task records or review submissions. Regular members cannot change their own role.
 
 ## Trust rules
 - Points are demo rewards until a legitimate, age-appropriate payment arrangement is separately approved and implemented.
