@@ -161,11 +161,6 @@ export default function App() {
       if (mode === 'backend') {
         const { error } = await supabase.rpc('review_earn_submission', { p_submission_id: item.id, p_approve: approve, p_note: null });
         if (error) throw error;
-        if (approve) {
-          const task = tasks.find(t => t.id === item.task_id);
-          const { error: creditError } = await supabase.from('points_ledger').insert({ user_id: item.user_id, points: task?.reward_points || 0, reason: 'Approved task: ' + (task?.title || 'Task'), submission_id: item.id });
-          if (creditError) throw creditError;
-        }
         const { data } = await supabase.from('submissions').select('id, task_id, user_id, status, proof_text, created_at, tasks(title)').eq('status', 'pending').order('created_at', { ascending: true });
         setSubmissions(data || []);
       } else {
@@ -178,7 +173,6 @@ export default function App() {
         }
       }
       Alert.alert('Review saved', approve ? 'Approved. Points have been added in this mode.' : 'Submission rejected with no points credited.');
-      if (mode === 'backend') await hydrateBackend(user);
     } catch (e) { Alert.alert('Review failed', e.message || 'Please try again.'); }
   }
 
