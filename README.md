@@ -1,13 +1,13 @@
 # Earn Guftin
 
-A modern Android-first task and skill-challenge app. The production app uses real authenticated accounts and database-backed tasks, submissions, reviews, and an internal points ledger. No sample tasks or preview accounts are included. Points are not cash and no cash-payout service is enabled.
+A modern Android-first task and skill-challenge app. The app is wired for the real Karaboz Earn Guftin API; live accounts activate only after the API, PostgreSQL and SMTP deployment is configured. No sample tasks or preview accounts are included. Points are not cash and no cash-payout service is enabled.
 
 ## Current implementation
 - Expo / React Native Android app
-- Email + password authentication when Supabase is configured
+- Email + password authentication with six-digit verification through the Karaboz API
 - Production-only authentication; preview accounts and local demo task data are disabled
 - Task feed, task creation for admins, submission flow, profile and points summary
-- Supabase schema with Row Level Security
+- Dedicated PostgreSQL tables and server-side role checks
 - GitHub Actions Android APK build
 
 ## Run / build
